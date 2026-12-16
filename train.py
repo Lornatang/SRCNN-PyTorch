@@ -37,7 +37,7 @@ def main() -> None:
     best_psnr = 0.0
     best_ssim = 0.0
 
-    train_prefetcher, test_prefetcher = load_dataset()
+    train_prefetcher, valid_prefetcher, test_prefetcher = load_dataset()
     print("Load all datasets successfully")
 
     model = build_model()
@@ -91,7 +91,8 @@ def main() -> None:
 
     for epoch in range(start_epoch, config.epochs):
         train(model, train_prefetcher, pixel_criterion, optimizer, epoch, scaler, writer)
-        psnr, ssim = validate(model, test_prefetcher, epoch, writer, psnr_model, ssim_model, "Test")
+        psnr, ssim = validate(model, valid_prefetcher, epoch, writer, psnr_model, ssim_model, "Valid")
+        _ = validate(model, test_prefetcher, epoch, writer, psnr_model, ssim_model, "Test")
         print("\n")
 
         # Automatically save the model with the highest index
@@ -112,9 +113,10 @@ def main() -> None:
                             os.path.join(results_dir, "last.pth.tar"))
 
 
-def load_dataset() -> [CUDAPrefetcher, CUDAPrefetcher]:
+def load_dataset() -> [CUDAPrefetcher, CUDAPrefetcher, CUDAPrefetcher]:
     # Load train, test and valid datasets
     train_datasets = TrainValidImageDataset(config.train_image_dir, config.image_size, config.upscale_factor, "Train")
+    valid_datasets = TrainValidImageDataset(config.valid_image_dir, config.image_size, config.upscale_factor, "Valid")
     test_datasets = TestImageDataset(config.test_lr_image_dir, config.test_hr_image_dir, config.upscale_factor)
 
     # Generator all dataloader
@@ -124,6 +126,13 @@ def load_dataset() -> [CUDAPrefetcher, CUDAPrefetcher]:
                                   num_workers=config.num_workers,
                                   pin_memory=True,
                                   drop_last=True,
+                                  persistent_workers=True)
+    valid_dataloader = DataLoader(valid_datasets,
+                                  batch_size=config.batch_size,
+                                  shuffle=False,
+                                  num_workers=config.num_workers,
+                                  pin_memory=True,
+                                  drop_last=False,
                                   persistent_workers=True)
     test_dataloader = DataLoader(test_datasets,
                                  batch_size=1,
@@ -135,9 +144,10 @@ def load_dataset() -> [CUDAPrefetcher, CUDAPrefetcher]:
 
     # Place all data on the preprocessing data loader
     train_prefetcher = CUDAPrefetcher(train_dataloader, config.device)
+    valid_prefetcher = CUDAPrefetcher(valid_dataloader, config.device)
     test_prefetcher = CUDAPrefetcher(test_dataloader, config.device)
 
-    return train_prefetcher, test_prefetcher
+    return train_prefetcher, valid_prefetcher, test_prefetcher
 
 
 def build_model() -> nn.Module:

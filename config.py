@@ -35,6 +35,7 @@ exp_name = "SRCNN_x2"
 if mode == "train":
     # Dataset
     train_image_dir = "./data/T91/SRCNN/train"
+    valid_image_dir = "./data/T91/SRCNN/valid"
     test_lr_image_dir = "./data/Set5/GTmod12"
     test_hr_image_dir = "./data/Set5/GTmod12"
 

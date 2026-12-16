@@ -38,13 +38,19 @@ def main(args):
 
     # Read LR image and HR image
     lr_image = cv2.imread(args.inputs_path, cv2.IMREAD_UNCHANGED).astype(np.float32) / 255.0
+    lr_height, lr_width = lr_image.shape[:2]
+    sr_height = lr_height * config.upscale_factor
+    sr_width = lr_width * config.upscale_factor
 
     # Get Y channel image data
     lr_y_image = imgproc.bgr2ycbcr(lr_image, True)
+    lr_y_image = cv2.resize(lr_y_image, (sr_width, sr_height), interpolation=cv2.INTER_CUBIC)
 
     # Get Cb Cr image data from hr image
     lr_ycbcr_image = imgproc.bgr2ycbcr(lr_image, False)
     _, lr_cb_image, lr_cr_image = cv2.split(lr_ycbcr_image)
+    lr_cb_image = cv2.resize(lr_cb_image, (sr_width, sr_height), interpolation=cv2.INTER_CUBIC)
+    lr_cr_image = cv2.resize(lr_cr_image, (sr_width, sr_height), interpolation=cv2.INTER_CUBIC)
 
     # Convert RGB channel image format data to Tensor channel image format data
     lr_y_tensor = imgproc.image2tensor(lr_y_image, False, False).unsqueeze_(0)
