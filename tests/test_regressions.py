@@ -1,8 +1,11 @@
 import os
+import random
+import shutil
 import sys
 import tempfile
 import types
 import unittest
+import importlib.util
 from pathlib import Path
 from types import SimpleNamespace
 from unittest import mock
@@ -81,6 +84,80 @@ class InferenceUpsamplingTests(unittest.TestCase):
             output = cv2.imread(str(output_path), cv2.IMREAD_UNCHANGED)
             self.assertIsNotNone(output)
             self.assertEqual(output.shape, (lr_height * 2, lr_width * 2, 3))
+
+
+class SplitDatasetTests(unittest.TestCase):
+    def _load_script(self):
+        spec = importlib.util.spec_from_file_location(
+            'srcnn_split_script', ROOT / 'scripts' / 'split_train_valid_dataset.py')
+        module = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(module)
+        return module
+
+    def test_split_copies_samples_out_of_train_and_keeps_sets_disjoint(self):
+        split_module = self._load_script()
+        with tempfile.TemporaryDirectory() as tmp:
+            train_dir = Path(tmp) / 'train'
+            valid_dir = Path(tmp) / 'valid'
+            train_dir.mkdir()
+            valid_dir.mkdir()
+            names = [f'image_{index:02d}.png' for index in range(10)]
+            for name in names:
+                (train_dir / name).write_bytes(('data-' + name).encode())
+            random.seed(0)
+            split_module.main(SimpleNamespace(
+                train_images_dir=str(train_dir),
+                valid_images_dir=str(valid_dir),
+                valid_samples_ratio=0.5,
+            ))
+            train_names = set(os.listdir(train_dir))
+            valid_names = set(os.listdir(valid_dir))
+            self.assertEqual(len(valid_names), 5)
+            self.assertEqual(len(train_names), 5)
+            self.assertFalse(train_names & valid_names)
+            self.assertEqual(train_names | valid_names, set(names))
+            for name in valid_names:
+                self.assertEqual((valid_dir / name).read_bytes(), ('data-' + name).encode())
+
+    def test_copy_failure_keeps_failed_source_and_only_removes_copied_source(self):
+        split_module = self._load_script()
+        with tempfile.TemporaryDirectory() as tmp:
+            train_dir = Path(tmp) / 'train'
+            valid_dir = Path(tmp) / 'valid'
+            train_dir.mkdir()
+            valid_dir.mkdir()
+            names = [f'image_{index:02d}.png' for index in range(10)]
+            for name in names:
+                (train_dir / name).write_bytes(('data-' + name).encode())
+            random.seed(0)
+            original_copyfile = shutil.copyfile
+            calls = []
+            first_source = []
+            failed_source = []
+
+            def partial_copy(src, dst, *args, **kwargs):
+                calls.append((src, dst))
+                if len(calls) == 1:
+                    first_source.append(src)
+                    return original_copyfile(src, dst, *args, **kwargs)
+                if len(calls) == 2:
+                    failed_source.append(src)
+                    raise OSError('simulated copy failure')
+                return original_copyfile(src, dst, *args, **kwargs)
+
+            with mock.patch.object(split_module.shutil, 'copyfile', partial_copy):
+                with self.assertRaises(OSError):
+                    split_module.main(SimpleNamespace(
+                        train_images_dir=str(train_dir),
+                        valid_images_dir=str(valid_dir),
+                        valid_samples_ratio=0.5,
+                    ))
+            self.assertEqual(len(calls), 2)
+            self.assertEqual(len(first_source), 1)
+            self.assertEqual(len(failed_source), 1)
+            self.assertFalse(Path(first_source[0]).exists())
+            self.assertTrue(Path(failed_source[0]).exists())
+            self.assertFalse((valid_dir / Path(failed_source[0]).name).exists())
 
 
 class ValidationAndBestCheckpointTests(unittest.TestCase):
